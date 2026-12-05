@@ -38,4 +38,9 @@ curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-fil
 
 - `make_voices.py` voices every line. Dad's lines are fetched live from `/chat/stream`.
 - `record_conversation.js` paces each on-screen transcript to its clip and logs when each clip starts.
-- `mix.py` lines the clips up with the video, using a one-frame black flash as a sync marker.
+- `mix.py` lines the clips up with the video, using a one-frame black flash as a sync marker. It also adds a
+  soft background pad made from plain tones in ffmpeg (no samples, so no licensing). The pad gets quieter
+  under speech and sits about 16 dB below the voices. `MUSIC=0` leaves it out; `MUSIC_GAIN` sets its level.
+- `make_voices.py` has a `SAY_AS` list of spoken-only respellings. Captions keep the original text. The
+  list was tuned by running speech recognition on the clips: Singlish "hor" was coming out as an English
+  swear word, and "detour" as "Dieter". Run `PYTHON=<venv python>` if Kokoro lives in a virtualenv.

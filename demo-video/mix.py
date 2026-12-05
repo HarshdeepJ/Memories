@@ -1,18 +1,26 @@
 """Encode a recorded demo to 1080p MP4, laying voice clips under it at their logged times.
 
 Usage: python3 mix.py <raw.webm> <out.mp4> [<voices_dir> <timeline.json>]
+With voices, a soft synthesized chord pad (generated here, no samples) plays underneath and ducks
+when anyone speaks. Set MUSIC=0 to leave it out.
 The recorder flashes a black frame and logs its own clock time for it (sync_marker); the black frame's
 end in the video gives the offset between that clock and video time.
 """
-import json, re, subprocess, sys
+import json, os, re, subprocess, sys
 
 raw, out = sys.argv[1], sys.argv[2]
 voices, timeline = (sys.argv[3], json.load(open(sys.argv[4]))) if len(sys.argv) > 4 else (None, None)
+
+def lufs(p):
+    log = subprocess.run(["ffmpeg", "-hide_banner", "-i", p, "-af", "ebur128", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", log)[-1])
 
 def probe_duration(p):
     return float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                                           "-of", "csv=p=0", p]).decode())
 
+MUSIC_GAIN = os.environ.get("MUSIC_GAIN", "0.2")
 start = 0.4
 offset = 0.0
 if timeline and timeline.get("sync_marker") is not None:
@@ -38,8 +46,27 @@ if clips:
         delay = max(0, round((c["t"] + offset - start) * 1000))
         parts.append(f"[{i}:a]aresample=48000,adelay={delay}:all=1[a{i}]")
     mixin = "".join(f"[a{i}]" for i in range(1, len(clips) + 1))
-    parts.append(f"{mixin}amix=inputs={len(clips)}:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,apad,"
-                 f"afade=t=out:st={length - 1.5:.2f}:d=1.5[aout]")
+    # One fixed gain for all voices (not dynamic loudness, which also pumps up the quiet gaps).
+    voice_gain = -16.0 - sum(lufs(f"{voices}/{c['id']}.wav") for c in clips) / len(clips)
+    voice_mix = (f"{mixin}amix=inputs={len(clips)}:normalize=0,volume={voice_gain:.2f}dB,"
+                 f"apad=whole_dur={length:.2f}")
+    if os.environ.get("MUSIC", "1") != "0":
+        # Two soft chords (Cmaj7 -> Am7) slowly crossfading every 16 s, low-passed, with a little echo.
+        def chord(freqs, phase):
+            tones = "".join(f"sine=f={f}:r=48000:d={length:.2f}[t{phase}{n}];" for n, f in enumerate(freqs))
+            ins = "".join(f"[t{phase}{n}]" for n in range(len(freqs)))
+            gain = f"0.5+0.5*{'sin' if phase == 'a' else '-1*sin'}(2*PI*t/32)"
+            return tones + f"{ins}amix=inputs={len(freqs)}:normalize=0,volume='{gain}':eval=frame[c{phase}]"
+        parts.append(chord([130.81, 164.81, 196.0, 246.94], "a"))
+        parts.append(chord([110.0, 130.81, 164.81, 196.0], "b"))
+        parts.append("[ca][cb]amix=inputs=2:normalize=0,lowpass=f=900,aecho=0.8:0.7:120|260:0.25|0.15,"
+                     f"volume={MUSIC_GAIN},afade=t=in:st=0:d=3[music]")
+        parts.append(f"{voice_mix},asplit[v1][v2]")
+        parts.append("[music][v2]sidechaincompress=threshold=0.02:ratio=6:attack=30:release=600[ducked]")
+        parts.append("[v1][ducked]amix=inputs=2:normalize=0,alimiter=limit=0.84:level=false,"
+                     f"afade=t=out:st={length - 2.5:.2f}:d=2.5[aout]")
+    else:
+        parts.append(f"{voice_mix},alimiter=limit=0.84:level=false,afade=t=out:st={length - 1.5:.2f}:d=1.5[aout]")
     cmd += ["-filter_complex", f"[0:v]{vf}[vout];" + ";".join(parts), "-map", "[vout]", "-map", "[aout]",
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
 else:
