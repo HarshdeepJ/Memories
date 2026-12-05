@@ -4,13 +4,18 @@
 // Prereqs: backend :8000 (demo seeded), frontend :3000. Usage: node demo-video/record_conversation.js <outDir>
 const { chromium } = require('playwright');
 const path = require('path');
+const fs = require('fs');
 
 const APP = process.env.APP_URL || 'http://localhost:3000';
 const API = process.env.API_URL || 'http://localhost:8000';
 const VAULT = 'sg_legacy_demo';
 const outDir = path.resolve(process.argv[2] || 'demo-video/out/raw-conv');
 const W = 1280, H = 720;
-const WPS = 2.7; // speaking pace for transcripts, words per second
+const WPS = 2.7; // speaking pace for transcripts when no voice clips are given
+// Optional voice clips (make_voices.py): transcripts are paced to each clip and clip start times are
+// written to <outDir>/timeline.json so build.sh can lay the audio under the video.
+const voiceDir = process.argv[3] ? path.resolve(process.argv[3]) : null;
+const manifest = voiceDir ? JSON.parse(fs.readFileSync(path.join(voiceDir, 'manifest.json'), 'utf8')) : null;
 
 const OVERLAY = `
 (() => {
@@ -110,6 +115,10 @@ async function vaultReply(query) {
   const ctx = await browser.newContext({ viewport: { width: W, height: H }, recordVideo: { dir: outDir, size: { width: W, height: H } } });
   await ctx.addInitScript(OVERLAY);
   const page = await ctx.newPage();
+  const t0 = Date.now();
+  const timeline = { sync_marker: null, clips: [] };
+  const paceFor = (id, text) => (manifest && manifest[id]) ? text.split(' ').length / manifest[id].duration : WPS;
+  const mark = (id) => { if (manifest && manifest[id]) timeline.clips.push({ id, t: (Date.now() - t0) / 1000 }); };
   const dm = (fn, ...args) => page.evaluate(([fn, args]) => window.__dm[fn](...args), [fn, args]);
   const move = async (sel, steps = 25) => {
     const box = await page.locator(sel).first().boundingBox();
@@ -121,7 +130,14 @@ async function vaultReply(query) {
   // ---------- Opening ----------
   await page.goto(APP + '/');
   await page.waitForLoadState('networkidle');
-  const foot = 'Dramatised walkthrough: the people are simulated. Every answer comes from the running app.';
+  // Black frame flash: lets build.sh find the exact video time that matches t0-based timestamps.
+  await page.evaluate(() => { const d = document.createElement('div'); d.id = 'dm-sync';
+    d.style.cssText = 'position:fixed;inset:0;background:#000;z-index:2147483647'; document.body.appendChild(d); });
+  await sleep(400);
+  timeline.sync_marker = (Date.now() - t0) / 1000; // moment the black frame is removed
+  await page.evaluate(() => document.getElementById('dm-sync').remove());
+  const foot = 'Dramatised walkthrough: the people are simulated. Every answer comes from the running app.' +
+    (manifest ? ' Voices are stock synthetic voices (Kokoro), not voice clones.' : '');
   await dm('card', 'Memories', '', '', true, foot);
   await sleep(500);
   await dm('card', 'Memories', 'A conversation across years', 'Wei Ming records his stories for his daughter. Years later, Chloe talks to them.', false, foot);
@@ -143,7 +159,8 @@ async function vaultReply(query) {
   await dm('tag', 'He just talks: the story, the place, the day');
   const memory = 'Chloe’s first day of Primary One. She held my hand all the way to the gate at Tanjong Katong, then ran in without looking back.';
   await move('textarea', 25);
-  await dm('say', memory, WPS);
+  mark('memory');
+  await dm('say', memory, paceFor('memory', memory));
   await dictate('textarea', memory);
   await sleep(500);
   await dictate('input[placeholder="Place (optional)"]', 'Tanjong Katong, Singapore');
@@ -174,15 +191,19 @@ async function vaultReply(query) {
     { q: 'What advice did you leave for my wedding day?', badge: 'SEALED · OPEN ON YOUR WEDDING DAY', color: '#6B5B95', hold: 2600 },
     { q: "Dad, I'm feeling lost lately.", badge: 'COMFORT CAPSULE · HENDERSON WAVES', color: '#B35C44', hold: 4200 },
   ];
-  for (const t of turns) {
+  for (const [i, t] of turns.entries()) {
     const reply = await vaultReply(t.q);
+    const qid = `q${i + 1}`, aid = `a${i + 1}`;
     await move('input[type=text]', 20);
-    await dm('say', t.q, WPS);
+    mark(qid);
+    await dm('say', t.q, paceFor(qid, t.q));
     await dictate('input[type=text]', t.q);
     await sleep(250);
     await page.keyboard.press('Enter');
     await sleep(1500);
-    await dm('reply', t.badge, t.color, 'Dad (Wei Ming)', reply.spoken_script, WPS);
+    if (manifest && manifest[aid] && manifest[aid].text !== reply.spoken_script) throw new Error(`voice clip ${aid} is stale; rerun make_voices.py`);
+    mark(aid);
+    await dm('reply', t.badge, t.color, 'Dad (Wei Ming)', reply.spoken_script, paceFor(aid, reply.spoken_script));
     await sleep(t.hold);
     await dm('hideReply');
     await dm('clearSaid');
@@ -196,6 +217,7 @@ async function vaultReply(query) {
 
   const video = page.video();
   await ctx.close();
+  fs.writeFileSync(path.join(outDir, 'timeline.json'), JSON.stringify(timeline, null, 2));
   console.log(await video.path());
   await browser.close();
 })();

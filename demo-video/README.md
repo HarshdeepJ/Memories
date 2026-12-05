@@ -21,4 +21,21 @@ bash demo-video/build.sh
 the people using the product: Wei Ming dictating a memory in the Creator, then Chloe talking to the
 vault, with a call-style card (speaking indicator + live transcript) for whoever is talking. The people
 are simulated (the video says so on its title card). What they "say" is typed into the app's real input,
-and every answer is the app's actual response. The video is silent.
+and every answer is the app's actual response.
+
+### Voices (optional)
+
+`bash demo-video/build.sh conversation <kokoro_dir>` adds speech with [Kokoro](https://github.com/thewh1teagle/kokoro-onnx),
+an offline text-to-speech model, using its stock voices: `af_heart` for Chloe, `am_michael` for Wei Ming.
+These are **not** clones of anyone's voice, and the title card says so.
+
+```bash
+pip install kokoro-onnx soundfile
+mkdir -p ~/kokoro && cd ~/kokoro
+curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx
+curl -LO https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+```
+
+- `make_voices.py` voices every line. Dad's lines are fetched live from `/chat/stream`.
+- `record_conversation.js` paces each on-screen transcript to its clip and logs when each clip starts.
+- `mix.py` lines the clips up with the video, using a one-frame black flash as a sync marker.
