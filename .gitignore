@@ -19,3 +19,4 @@ frontend/.env
 # OS / Misc
 .DS_Store
 Thumbs.db
+demo-video/out/
