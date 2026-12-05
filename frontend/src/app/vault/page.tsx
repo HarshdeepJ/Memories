@@ -10,12 +10,19 @@ import React, {
 } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, ArrowUp, Mic, Square } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowUp,
+  Loader2,
+  Mic,
+  MicOff,
+  PhoneOff,
+} from "lucide-react";
 import { fetchVaultDetail, fetchVaultList } from "@/lib/api";
 import { GaplessAudioQueue } from "@/lib/audioQueue";
+import { LiveVaultClient } from "@/lib/liveVaultClient";
 import { streamGroundedChat } from "@/lib/sseClient";
 import { VaultHydratedResponse, VaultProfile } from "@/lib/types";
-import { Wav24kRecorder } from "@/lib/wavEncoder";
 
 function isVideoUrl(url: string | null | undefined): boolean {
   if (!url) return false;
@@ -36,16 +43,27 @@ function TranslucentVaultCanvas() {
   const [activeMediaGallery, setActiveMediaGallery] = useState<string[]>([]);
   const [heroIndex, setHeroIndex] = useState(0);
 
-  // Minimal input & voice state
+  // Gemini Live state
+  const [liveStatus, setLiveStatus] = useState<
+    "disconnected" | "connecting" | "live"
+  >("disconnected");
+  const [muted, setMuted] = useState(false);
+  const [liveAssistantLevel, setLiveAssistantLevel] = useState(0);
+  const [liveError, setLiveError] = useState<string | null>(null);
+
+  // Minimal text input & fallback SSE playback state
   const [queryInput, setQueryInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-  const [recordingMic, setRecordingMic] = useState(false);
-  const [voiceEnergy, setVoiceEnergy] = useState(0);
+  const [isPlayingSseAudio, setIsPlayingSseAudio] = useState(false);
+  const [sseVoiceEnergy, setSseVoiceEnergy] = useState(0);
 
+  const liveClientRef = useRef<LiveVaultClient | null>(null);
   const audioQueueRef = useRef<GaplessAudioQueue | null>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const recorderRef = useRef<Wav24kRecorder | null>(null);
+
+  const isSpeaking = isPlayingSseAudio || liveAssistantLevel > 0.03;
+  const voiceEnergy =
+    liveStatus === "live" ? liveAssistantLevel : sseVoiceEnergy;
 
   // Gently cycle through multiple photos/videos of the same memory while voice speaks
   useEffect(() => {
@@ -58,18 +76,20 @@ function TranslucentVaultCanvas() {
 
   useEffect(() => {
     audioQueueRef.current = new GaplessAudioQueue((playing) =>
-      setIsPlayingAudio(playing)
+      setIsPlayingSseAudio(playing)
     );
     return () => {
+      liveClientRef.current?.disconnect();
+      liveClientRef.current = null;
       audioQueueRef.current?.stopAll();
       abortRef.current?.abort();
     };
   }, []);
 
-  // Subtle breathing modulation synced to the speaking voice
+  // Subtle breathing modulation synced to SSE fallback voice
   useEffect(() => {
-    if (!isPlayingAudio || !audioQueueRef.current) {
-      setVoiceEnergy(0);
+    if (!isPlayingSseAudio || !audioQueueRef.current) {
+      setSseVoiceEnergy(0);
       return;
     }
     let rafId = 0;
@@ -79,12 +99,20 @@ function TranslucentVaultCanvas() {
         levels.length > 0
           ? levels.reduce((a, b) => a + b, 0) / levels.length
           : 0;
-      setVoiceEnergy(avg);
+      setSseVoiceEnergy(avg);
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [isPlayingAudio]);
+  }, [isPlayingSseAudio]);
+
+  const stopLiveSession = useCallback(() => {
+    liveClientRef.current?.disconnect();
+    liveClientRef.current = null;
+    setLiveStatus("disconnected");
+    setMuted(false);
+    setLiveAssistantLevel(0);
+  }, []);
 
   const loadVault = useCallback(
     async (targetId?: string | null) => {
@@ -143,7 +171,57 @@ function TranslucentVaultCanvas() {
     return combined.filter((u) => u && u !== activeHeroPhoto).slice(0, 4);
   }, [activeMediaGallery, ambientVaultPhotos, activeHeroPhoto]);
 
-  const executeQuery = async (opts: { text?: string; audioBlob?: Blob }) => {
+  const startLiveSession = async () => {
+    if (!vaultData || liveStatus !== "disconnected") return;
+    setLiveError(null);
+    abortRef.current?.abort();
+    audioQueueRef.current?.stopAll();
+
+    const client = new LiveVaultClient({
+      onStatusChange: (status) => {
+        setLiveStatus(status);
+        if (status === "disconnected") {
+          setMuted(false);
+          setLiveAssistantLevel(0);
+        }
+      },
+      onAudioLevel: (source, level) => {
+        if (source === "assistant") {
+          setLiveAssistantLevel(level);
+        }
+      },
+      onMemorySurface: (payload) => {
+        const urls = (payload.media_urls || []).filter(Boolean);
+        if (urls.length > 0) {
+          setActiveMediaGallery(Array.from(new Set(urls)));
+          setHeroIndex(0);
+        }
+      },
+      onError: (msg) => {
+        setLiveError(msg);
+      },
+    });
+
+    liveClientRef.current = client;
+    try {
+      await client.connect(vaultData.vault.vault_id);
+    } catch (err) {
+      setLiveError(
+        err instanceof Error
+          ? err.message
+          : "Microphone access is required for live voice conversation."
+      );
+      stopLiveSession();
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    liveClientRef.current?.setMuted(next);
+  };
+
+  const executeTextFallbackQuery = async (text: string) => {
     if (!vaultData) return;
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -157,8 +235,7 @@ function TranslucentVaultCanvas() {
       await streamGroundedChat(
         vaultData.vault.vault_id,
         {
-          queryText: opts.text,
-          queryAudioBlob: opts.audioBlob,
+          queryText: text,
           signal: controller.signal,
         },
         {
@@ -198,29 +275,17 @@ function TranslucentVaultCanvas() {
 
   const handleTextSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!queryInput.trim() || isStreaming || !vaultData) return;
+    if (!queryInput.trim() || !vaultData) return;
     const text = queryInput.trim();
     setQueryInput("");
-    void executeQuery({ text });
-  };
 
-  const handleMicToggle = async () => {
-    if (!vaultData || isStreaming) return;
-    if (recordingMic && recorderRef.current) {
-      const wavBlob = await recorderRef.current.stop();
-      recorderRef.current = null;
-      setRecordingMic(false);
-      void executeQuery({ audioBlob: wavBlob });
+    if (liveStatus === "live" && liveClientRef.current) {
+      liveClientRef.current.sendText(text);
       return;
     }
-    try {
-      audioQueueRef.current?.stopAll();
-      const rec = new Wav24kRecorder();
-      recorderRef.current = rec;
-      await rec.start();
-      setRecordingMic(true);
-    } catch {
-      // Ignore if mic unavailable
+
+    if (!isStreaming) {
+      void executeTextFallbackQuery(text);
     }
   };
 
@@ -237,7 +302,7 @@ function TranslucentVaultCanvas() {
       {activeHeroPhoto && (
         <div
           className="pointer-events-none fixed inset-0 z-0 transition-opacity duration-1000"
-          style={{ opacity: isPlayingAudio ? 0.32 + voiceEnergy * 0.14 : 0.18 }}
+          style={{ opacity: isSpeaking ? 0.32 + voiceEnergy * 0.14 : 0.18 }}
         >
           {isVideoUrl(activeHeroPhoto) ? (
             <video
@@ -272,23 +337,33 @@ function TranslucentVaultCanvas() {
           Memories
         </Link>
 
-        {vaults.length > 1 && vaultData && (
-          <select
-            value={vaultData.vault.vault_id}
-            onChange={(e) => {
-              setActiveMediaGallery([]);
-              setHeroIndex(0);
-              void loadVault(e.target.value);
-            }}
-            className="rounded-full bg-paper-50/45 px-3.5 py-1.5 text-xs text-ink-700 backdrop-blur-md focus:outline-none"
-          >
-            {vaults.map((v) => (
-              <option key={v.vault_id} value={v.vault_id}>
-                {v.creator_name}
-              </option>
-            ))}
-          </select>
-        )}
+        <div className="flex items-center gap-2.5">
+          {liveStatus === "live" && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-paper-50/55 px-3 py-1 text-xs font-medium text-ink-700 backdrop-blur-md">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+              Live
+            </span>
+          )}
+
+          {vaults.length > 1 && vaultData && (
+            <select
+              value={vaultData.vault.vault_id}
+              onChange={(e) => {
+                stopLiveSession();
+                setActiveMediaGallery([]);
+                setHeroIndex(0);
+                void loadVault(e.target.value);
+              }}
+              className="rounded-full bg-paper-50/45 px-3.5 py-1.5 text-xs text-ink-700 backdrop-blur-md focus:outline-none"
+            >
+              {vaults.map((v) => (
+                <option key={v.vault_id} value={v.vault_id}>
+                  {v.creator_name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
       </header>
 
       {/* Main Translucent Memory Field (Occupies Most of the Page — Zero Opaque Text or Map) */}
@@ -315,7 +390,7 @@ function TranslucentVaultCanvas() {
                   peripheralPositions[idx % peripheralPositions.length]
                 }`}
                 style={{
-                  opacity: isPlayingAudio ? 0.34 : 0.45,
+                  opacity: isSpeaking ? 0.34 : 0.45,
                 }}
               >
                 {isVideoUrl(photoUrl) ? (
@@ -342,7 +417,7 @@ function TranslucentVaultCanvas() {
               className="relative z-10 flex max-h-[68vh] w-full max-w-3xl items-center justify-center transition-all duration-1000"
               style={{
                 transform: `scale(${(1 + voiceEnergy * 0.045).toFixed(4)})`,
-                opacity: isPlayingAudio
+                opacity: isSpeaking
                   ? 0.92
                   : primaryPhotoUrl
                   ? 0.84
@@ -372,7 +447,16 @@ function TranslucentVaultCanvas() {
         )}
       </main>
 
-      {/* Bottom Floating Frosted Bar — ONLY Text Box + Mic */}
+      {/* Subtle Live Error Notice */}
+      {liveError && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-30 flex justify-center px-5">
+          <div className="pointer-events-auto rounded-full bg-rose-50/90 px-4 py-1.5 text-xs text-rose-700 shadow-soft backdrop-blur-md">
+            {liveError}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Floating Frosted Bar — Text Input + Continuous Gemini Live Controls */}
       <div className="pointer-events-none fixed inset-x-0 bottom-7 z-30 flex justify-center px-5">
         <form
           onSubmit={handleTextSubmit}
@@ -382,10 +466,14 @@ function TranslucentVaultCanvas() {
             type="text"
             value={queryInput}
             onChange={(e) => setQueryInput(e.target.value)}
-            disabled={!vaultData || isStreaming}
+            disabled={!vaultData || (isStreaming && liveStatus !== "live")}
             placeholder={
-              recordingMic
-                ? "Listening…"
+              liveStatus === "connecting"
+                ? "Connecting live…"
+                : liveStatus === "live"
+                ? muted
+                  ? "Mic muted — type or unmute…"
+                  : "Live — speak anytime…"
                 : isStreaming
                 ? "Recalling…"
                 : "Ask about a memory…"
@@ -396,7 +484,7 @@ function TranslucentVaultCanvas() {
           {queryInput.trim().length > 0 && (
             <button
               type="submit"
-              disabled={isStreaming || !vaultData}
+              disabled={!vaultData || (isStreaming && liveStatus !== "live")}
               aria-label="Send"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink-900/85 text-paper-50 transition hover:bg-ink-900 disabled:opacity-40"
             >
@@ -404,28 +492,57 @@ function TranslucentVaultCanvas() {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => void handleMicToggle()}
-            disabled={!vaultData || isStreaming}
-            aria-label={recordingMic ? "Stop recording" : "Speak"}
-            className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
-              recordingMic
-                ? "bg-rose-600/90 text-white"
-                : isPlayingAudio
-                ? "bg-bronze-400/25 text-bronze-600"
-                : "bg-ink-900/10 text-ink-900 hover:bg-ink-900/15"
-            } disabled:opacity-35`}
-          >
-            {(recordingMic || isPlayingAudio) && (
-              <span className="absolute inset-0 animate-ping rounded-full bg-current opacity-20" />
-            )}
-            {recordingMic ? (
-              <Square className="h-3.5 w-3.5 fill-current" />
-            ) : (
+          {liveStatus === "disconnected" ? (
+            <button
+              type="button"
+              onClick={() => void startLiveSession()}
+              disabled={!vaultData || isStreaming}
+              aria-label="Start live voice conversation"
+              className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink-900/10 text-ink-900 transition hover:bg-ink-900/15 disabled:opacity-35"
+            >
               <Mic className="h-4 w-4" />
-            )}
-          </button>
+            </button>
+          ) : liveStatus === "connecting" ? (
+            <button
+              type="button"
+              onClick={stopLiveSession}
+              aria-label="Cancel connecting"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-ink-900/10 text-ink-700"
+            >
+              <Loader2 className="h-4 w-4 animate-spin" />
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={muted ? "Unmute microphone" : "Mute microphone"}
+                className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition ${
+                  muted
+                    ? "bg-ink-900/10 text-ink-500 hover:bg-ink-900/15"
+                    : "bg-emerald-600/15 text-emerald-700 hover:bg-emerald-600/25"
+                }`}
+              >
+                {!muted && (
+                  <span className="absolute inset-0 animate-ping rounded-full bg-emerald-500/25" />
+                )}
+                {muted ? (
+                  <MicOff className="h-4 w-4" />
+                ) : (
+                  <Mic className="h-4 w-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={stopLiveSession}
+                aria-label="End live voice conversation"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-rose-600/90 text-white transition hover:bg-rose-600"
+              >
+                <PhoneOff className="h-4 w-4" />
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </div>
