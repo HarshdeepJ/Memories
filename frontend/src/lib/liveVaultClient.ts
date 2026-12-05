@@ -15,10 +15,10 @@ export interface LiveVaultCallbacks {
 }
 
 /**
- * Full-duplex WebSocket + Web Audio client for Mode B (Descendant Vault) Gemini Live.
- * - Streams microphone audio -> 16 kHz mono Int16LE PCM -> binary WebSocket frames.
- * - Plays Gemini Live 24 kHz mono Int16LE PCM audio frames gaplessly via AudioContext.
- * - Supports instant barge-in interruption, live memory photo/video surfacing, and inline text queries.
+ * Full-duplex WebSocket + Web Audio client for Mode B (Descendant Vault) Hybrid Gemini Live.
+ * - Streams microphone audio -> 16 kHz mono Int16LE PCM -> binary WebSocket frames for continuous hands-free VAD & barge-in.
+ * - Plays sentence-chunked cloned-voice audio (WAV/MP3 from Chirp 3 / ElevenLabs / Gemini TTS) gaplessly via Web Audio API.
+ * - Supports instant barge-in cancellation, live memory photo/video surfacing, and inline text queries.
  */
 export class LiveVaultClient {
   private ws: WebSocket | null = null;
@@ -28,8 +28,12 @@ export class LiveVaultClient {
   private micProcessor: ScriptProcessorNode | null = null;
 
   private playCtx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private levelRafId: number | null = null;
   private nextPlayTime = 0;
   private activeSources = new Set<AudioBufferSourceNode>();
+  private decodeChain: Promise<void> = Promise.resolve();
+  private playEpoch = 0;
   private muted = false;
 
   constructor(private callbacks: LiveVaultCallbacks) {}
@@ -41,7 +45,10 @@ export class LiveVaultClient {
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext })
         .webkitAudioContext;
-    this.playCtx = new AudioCtx({ sampleRate: 24000 });
+    this.playCtx = new AudioCtx();
+    this.analyser = this.playCtx.createAnalyser();
+    this.analyser.fftSize = 256;
+    this.analyser.connect(this.playCtx.destination);
     if (this.playCtx.state === "suspended") {
       await this.playCtx.resume();
     }
@@ -71,6 +78,11 @@ export class LiveVaultClient {
           case "ready":
             this.callbacks.onStatusChange?.("live");
             this.startMicStreaming();
+            break;
+          case "audio_chunk":
+            if (msg.data_base64) {
+              this.enqueueEncodedAudio(msg.data_base64);
+            }
             break;
           case "audio":
             if (msg.data_base64) {
@@ -148,8 +160,85 @@ export class LiveVaultClient {
     proc.connect(ctx.destination);
   }
 
+  private startLevelMonitor(): void {
+    if (this.levelRafId !== null || !this.analyser) return;
+    const data = new Uint8Array(this.analyser.frequencyBinCount);
+    const tick = () => {
+      if (!this.analyser || this.activeSources.size === 0) {
+        this.levelRafId = null;
+        this.callbacks.onAudioLevel?.("assistant", 0);
+        return;
+      }
+      this.analyser.getByteTimeDomainData(data);
+      let sumSq = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128;
+        sumSq += v * v;
+      }
+      const rms = Math.min(1, Math.sqrt(sumSq / data.length) * 4.5);
+      this.callbacks.onAudioLevel?.("assistant", rms);
+      this.levelRafId = requestAnimationFrame(tick);
+    };
+    this.levelRafId = requestAnimationFrame(tick);
+  }
+
+  private stopLevelMonitor(): void {
+    if (this.levelRafId !== null) {
+      cancelAnimationFrame(this.levelRafId);
+      this.levelRafId = null;
+    }
+    this.callbacks.onAudioLevel?.("assistant", 0);
+  }
+
+  private scheduleAudioBuffer(buffer: AudioBuffer, epoch: number): void {
+    if (!this.playCtx || !this.analyser || epoch !== this.playEpoch) return;
+    if (this.playCtx.state === "suspended") {
+      void this.playCtx.resume();
+    }
+
+    const source = this.playCtx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.analyser);
+
+    const now = this.playCtx.currentTime;
+    const startAt = Math.max(now + 0.02, this.nextPlayTime);
+    this.nextPlayTime = startAt + buffer.duration;
+
+    this.activeSources.add(source);
+    this.startLevelMonitor();
+
+    source.onended = () => {
+      this.activeSources.delete(source);
+      if (this.activeSources.size === 0) {
+        this.stopLevelMonitor();
+      }
+    };
+    source.start(startAt);
+  }
+
+  private enqueueEncodedAudio(base64Audio: string): void {
+    const epoch = this.playEpoch;
+    this.decodeChain = this.decodeChain.then(async () => {
+      if (!this.playCtx || epoch !== this.playEpoch) return;
+      try {
+        const binary = atob(base64Audio);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const decoded = await this.playCtx.decodeAudioData(
+          bytes.buffer.slice(0)
+        );
+        this.scheduleAudioBuffer(decoded, epoch);
+      } catch (err) {
+        console.warn("Cloned audio chunk decode error:", err);
+      }
+    });
+  }
+
   private enqueuePcm24k(base64Pcm: string, sampleRate: number): void {
     if (!this.playCtx) return;
+    const epoch = this.playEpoch;
     const binary = atob(base64Pcm);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
@@ -160,37 +249,17 @@ export class LiveVaultClient {
 
     const view = new DataView(bytes.buffer);
     const floatData = new Float32Array(sampleCount);
-    let sumSq = 0;
     for (let i = 0; i < sampleCount; i++) {
-      const s = view.getInt16(i * 2, true) / 32768;
-      floatData[i] = s;
-      sumSq += s * s;
+      floatData[i] = view.getInt16(i * 2, true) / 32768;
     }
-    const rms = Math.min(1, Math.sqrt(sumSq / sampleCount) * 4.5);
-    this.callbacks.onAudioLevel?.("assistant", rms);
 
     const buffer = this.playCtx.createBuffer(1, sampleCount, sampleRate);
     buffer.copyToChannel(floatData, 0);
-
-    const source = this.playCtx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(this.playCtx.destination);
-
-    const now = this.playCtx.currentTime;
-    const startAt = Math.max(now + 0.02, this.nextPlayTime);
-    this.nextPlayTime = startAt + buffer.duration;
-
-    this.activeSources.add(source);
-    source.onended = () => {
-      this.activeSources.delete(source);
-      if (this.activeSources.size === 0) {
-        this.callbacks.onAudioLevel?.("assistant", 0);
-      }
-    };
-    source.start(startAt);
+    this.scheduleAudioBuffer(buffer, epoch);
   }
 
   private stopPlaybackQueue(): void {
+    this.playEpoch += 1;
     for (const src of this.activeSources) {
       try {
         src.stop();
@@ -200,7 +269,7 @@ export class LiveVaultClient {
     }
     this.activeSources.clear();
     this.nextPlayTime = 0;
-    this.callbacks.onAudioLevel?.("assistant", 0);
+    this.stopLevelMonitor();
   }
 
   setMuted(muted: boolean): void {
@@ -244,6 +313,10 @@ export class LiveVaultClient {
     if (this.micCtx && this.micCtx.state !== "closed") {
       void this.micCtx.close();
       this.micCtx = null;
+    }
+    if (this.analyser) {
+      this.analyser.disconnect();
+      this.analyser = null;
     }
     if (this.playCtx && this.playCtx.state !== "closed") {
       void this.playCtx.close();
