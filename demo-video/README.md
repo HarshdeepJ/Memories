@@ -14,3 +14,11 @@ Title cards and captions are overlays injected into the page. Caption text is th
 # backend on :8000 and frontend on :3000 first (see the root README), then:
 bash demo-video/build.sh
 ```
+
+## Conversation version
+
+`bash demo-video/build.sh conversation` records `out/memories-conversation.mp4` (~2:45). It shows
+the people using the product: Wei Ming dictating a memory in the Creator, then Chloe talking to the
+vault, with a call-style card (speaking indicator + live transcript) for whoever is talking. The people
+are simulated (the video says so on its title card). What they "say" is typed into the app's real input,
+and every answer is the app's actual response. The video is silent.
