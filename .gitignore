@@ -1,0 +1,21 @@
+# Python / Backend
+__pycache__/
+*.py[cod]
+.venv/
+.uv_python/
+.uv_cache/
+venv/
+backend/.env
+backend/local_data/
+*.egg-info/
+
+# Node / Frontend
+node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env.local
+frontend/.env
+
+# OS / Misc
+.DS_Store
+Thumbs.db

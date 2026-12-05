@@ -1,0 +1,78 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --font-inter: "Inter", system-ui, -apple-system, sans-serif;
+  --font-playfair: "Playfair Display", "Instrument Serif", Georgia, serif;
+}
+
+body {
+  background-color: #FAF9F6;
+  color: #1A1918;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #FAF9F6;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D8D2C7;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #B8B0A2;
+}
+
+.leaflet-container {
+  background: #F2EFE9 !important;
+}
+
+@keyframes memoryFloatSlow {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-10px) scale(1.015);
+  }
+}
+
+@keyframes memoryFloatAlt {
+  0%, 100% {
+    transform: translateY(0px) translateX(0px);
+  }
+  50% {
+    transform: translateY(8px) translateX(-6px);
+  }
+}
+
+.animate-memory-float {
+  animation: memoryFloatSlow 9s ease-in-out infinite;
+}
+
+.animate-memory-float-alt {
+  animation: memoryFloatAlt 12s ease-in-out infinite;
+}
+
+.memory-feather-mask {
+  -webkit-mask-image: radial-gradient(
+    ellipse 82% 80% at 50% 50%,
+    rgba(0, 0, 0, 0.96) 52%,
+    rgba(0, 0, 0, 0.45) 78%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 82% 80% at 50% 50%,
+    rgba(0, 0, 0, 0.96) 52%,
+    rgba(0, 0, 0, 0.45) 78%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}

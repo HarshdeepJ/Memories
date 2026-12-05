@@ -1,0 +1,9 @@
+.venv/
+.uv_python/
+.uv_cache/
+local_data/
+tests/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+.env
