@@ -40,6 +40,41 @@ Ask about a memory that happened, and the vault speaks in Wei Ming's cadence whi
 
 ---
 
+## See It in Action
+
+Stills from the demo video. The people are simulated, but every answer and photo comes from the running app.
+
+**Wei Ming records a memory for Chloe.** He talks; the story, the place, and the day land in the Creator.
+
+![Wei Ming dictating a memory in the Creator](docs/screenshots/01-creator-dictating.jpg)
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/02-grounded-marina-barrage.jpg" alt="Grounded recall of the Marina Barrage birthday memory" />
+      <p><strong>Real memory.</strong> Chloe asks about his birthday at Marina Barrage. The photo surfaces and he tells the story he actually recorded.</p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/03-boundary-pivot-tokyo.jpg" alt="Boundary pivot when asked about a Tokyo trip that never happened" />
+      <p><strong>No made-up memories.</strong> A Tokyo trip was never recorded, so the vault says so (<code>BOUNDARY_PIVOT</code>) and offers the nearest real memory.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/screenshots/04-locked-wedding-capsule.jpg" alt="Locked teaser for the wedding-day capsule" />
+      <p><strong>Sealed capsule.</strong> The wedding-day message stays locked (<code>LOCKED_TEASER</code>). Its contents never reach the model until it is opened.</p>
+    </td>
+    <td width="50%">
+      <img src="docs/screenshots/05-comfort-henderson-waves.jpg" alt="Comfort capsule at Henderson Waves unlocked by feeling lost" />
+      <p><strong>Comfort when it is needed.</strong> "I'm feeling lost" unlocks the Henderson Waves story (<code>SOFT_INTENT: feeling_lost</code>).</p>
+    </td>
+  </tr>
+</table>
+
+The full video can be re-recorded from the running app with [`demo-video/build.sh`](demo-video/README.md).
+
+---
+
 ## What Makes This the Best Product Built in the Hackathon
 
 Most hackathon demos stop at a single prompt and a pretty UI. **Memories** solves the hardest problems in multimodal AI, voice ethics, latency, and factual safety — end to end:
@@ -112,6 +147,8 @@ Memories/
 │       ├── components/               # LiveCreatorStudio, VoiceEnrollmentWizard, SpatialMapStage,
 │       │                             # ArtifactPolaroid, TimeCapsuleDrawer, WaveformVoiceOrb
 │       └── lib/                      # liveCreatorClient, liveVaultClient, sseClient, audioQueue, wavEncoder
+├── demo-video/                   # Scripted demo video recorder (Playwright + ffmpeg)
+├── docs/screenshots/             # README stills from the demo video
 └── deploy/
     ├── CLOUD_RUN_DEPLOY.md           # Step-by-step Cloud Shell & PowerShell deployment guide
     ├── deploy_cloud_run.sh           # Automated Cloud Run + Firestore + GCS deployment (bash)
