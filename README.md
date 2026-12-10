@@ -1,4 +1,4 @@
-# Memories
+# Viraasat
 
 https://memories-frontend-2ibcrhvcca-as.a.run.app/
 
@@ -9,13 +9,13 @@ https://memories-frontend-2ibcrhvcca-as.a.run.app/
 
 ---
 
-## Why Memories Exists
+## Why Viraasat Exists
 
 Every family has a quiet tragedy waiting in the future: the moment you realize you can no longer remember the exact cadence of your father's laugh, the warmth in your mother's voice when she tells you not to worry, or the story behind a faded photo on a Singapore evening.
 
 Generic AI chatbots try to "imitate" loved ones by making things up. **That isn't legacy — that's fiction.** When someone you love is gone, an AI inventing fake memories breaks trust forever.
 
-**Memories was built on a sacred promise:**
+**Viraasat was built on a sacred promise:**
 - **Never fabricate a memory.** If it wasn't lived and recorded, the vault refuses to guess.
 - **Never clone a voice without living, spoken consent.** Every voice identity is cryptographically sealed to dual audio proof and speaker verification.
 - **Keep the right words for the right day.** Some stories are for today; others wait silently inside milestone capsules until a child turns 21, walks down the aisle, or whispers that they feel lost.
@@ -26,7 +26,7 @@ This isn't just a hackathon project. It is a bridge across generations — engin
 
 ## Experience the Story: *Wei Ming & Chloe*
 
-Out of the box, **Memories** includes a rich Singapore demo vault (`sg_legacy_demo`) from **Dad (Wei Ming)** to his daughter **Chloe**, anchored across five iconic places:
+Out of the box, **Viraasat** includes a rich Singapore demo vault (`sg_legacy_demo`) from **Dad (Wei Ming)** to his daughter **Chloe**, anchored across five iconic places:
 
 | Place | Memory | Capsule Rule |
 | :--- | :--- | :--- |
@@ -77,7 +77,7 @@ The full video can be re-recorded from the running app with [`demo-video/build.s
 
 ## What Makes This the Best Product Built in the Hackathon
 
-Most hackathon demos stop at a single prompt and a pretty UI. **Memories** solves the hardest problems in multimodal AI, voice ethics, latency, and factual safety — end to end:
+Most hackathon demos stop at a single prompt and a pretty UI. **Viraasat** solves the hardest problems in multimodal AI, voice ethics, latency, and factual safety — end to end:
 
 ### 1. Zero-Hallucination Determinism
 Factuality is enforced in Python *before* and *after* LLM generation (`gatekeeper.py` & `rag_engine.py`):
@@ -223,5 +223,5 @@ bash deploy/deploy_cloud_run.sh
 ---
 
 <p align="center">
-  <strong>Memories</strong> — <em>Keep their voice alive. Keep every word true.</em>
+  <strong>Viraasat</strong> — <em>Keep their voice alive. Keep every word true.</em>
 </p>
